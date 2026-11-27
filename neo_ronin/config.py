@@ -1,0 +1,14 @@
+"""Shared game configuration."""
+
+WIDTH, HEIGHT = 960, 540
+FPS = 60
+RUN_SECONDS = 75
+BOSS_START_SECONDS = 58
+
+CYAN = (74, 230, 232)
+GOLD = (255, 196, 74)
+RED = (236, 82, 92)
+GREEN = (98, 220, 145)
+WHITE = (245, 245, 238)
+INK = (7, 10, 20)
+PURPLE = (176, 112, 255)

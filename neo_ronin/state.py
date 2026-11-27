@@ -1,0 +1,33 @@
+"""Mutable state for one arcade run."""
+
+from dataclasses import dataclass, field
+
+
+@dataclass
+class RunState:
+    enemies: list = field(default_factory=list)
+    shards: list = field(default_factory=list)
+    effects: list = field(default_factory=list)
+    score: int = 0
+    shards_collected: int = 0
+    combo: float = 0
+    elapsed: float = 0
+    spawn_timer: float = 0
+    boss_spawned: bool = False
+    boss_cleared: bool = False
+    active_dog: str = "kuro"
+    dog_timer: float = 0
+    kuro_strike_pending: bool = False
+    shiro_used: bool = False
+    invulnerable: float = 0
+    result: str | None = None
+    background_index: int = 0
+    attack_pending: bool = False
+
+    def advance(self, dt):
+        self.elapsed += dt
+        self.spawn_timer -= dt
+        self.dog_timer -= dt
+        self.invulnerable -= dt
+        self.combo = max(0, self.combo - dt * 0.35)
+        self.background_index = min(2, int(self.elapsed // 25))
