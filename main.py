@@ -19,6 +19,13 @@ from neo_ronin.config import (
     WHITE,
     WIDTH,
 )
+from neo_ronin.progression import (
+    UPGRADES,
+    apply_upgrade,
+    choice_due,
+    enemy_kind_for_roll,
+    phase_for_elapsed,
+)
 from neo_ronin.state import FrameInput, RunState
 
 pygame.init()
@@ -32,6 +39,7 @@ title = pygame.font.SysFont("consolas", 46, bold=True)
 assets = AssetStore()
 load = assets.image
 sequence = assets.sequence
+alchemy_choice_rects = [pygame.Rect(55 + index * 300, 190, 250, 210) for index in range(3)]
 
 backgrounds = [
     load("assets/power-station-tileset/2 Background/Night/1.png", (WIDTH, HEIGHT)),
@@ -305,7 +313,7 @@ def opening(selected):
         draw_text("MOVE A/D", (250, 310), CYAN, bold, True)
         draw_text("ATTACK J", (480, 310), CYAN, bold, True)
         draw_text("SWITCH DOG T", (710, 310), CYAN, bold, True)
-        draw_text("75-second run • collect shards • defeat Kane", (480, 365), GOLD, font, True)
+        draw_text("Transmute at 20s and 40s • defeat Kane by 75s", (480, 365), GOLD, font, True)
         draw_button(pygame.Rect(355, 445, 250, 55), "BEGIN RUN")
         present()
 
@@ -320,12 +328,19 @@ def read_game_input(events, keys, attack_button, dog_button):
                 frame_input.attack_requested = True
             elif event.key == pygame.K_t:
                 frame_input.dog_switches += 1
+            elif event.key in (pygame.K_1, pygame.K_2, pygame.K_3):
+                frame_input.choice_selection = event.key - pygame.K_1
         elif event.type == pygame.MOUSEBUTTONDOWN:
             logical_pos = to_logical(event.pos)
             if attack_button.collidepoint(logical_pos):
                 frame_input.attack_requested = True
             elif dog_button.collidepoint(logical_pos):
                 frame_input.dog_switches += 1
+            else:
+                for index, rect in enumerate(alchemy_choice_rects):
+                    if rect.collidepoint(logical_pos):
+                        frame_input.choice_selection = index
+                        break
 
     frame_input.move = int(bool(keys[pygame.K_d] or keys[pygame.K_RIGHT]))
     frame_input.move -= int(bool(keys[pygame.K_a] or keys[pygame.K_LEFT]))
@@ -335,7 +350,8 @@ def read_game_input(events, keys, attack_button, dog_button):
 def start_attack(player, state, selected):
     if player.attack_cooldown <= 0:
         player.attack = 0.25
-        player.attack_cooldown = 0.42 if selected == "shinobi" else 0.55
+        base_cooldown = 0.42 if selected == "shinobi" else 0.55
+        player.attack_cooldown = base_cooldown * state.attack_cooldown_scale
         state.attack_pending = True
 
 
@@ -365,6 +381,12 @@ def defeat_enemy(state, enemy):
 
 
 def update_game(player, state, selected, frame_input, dt):
+    if state.pending_choice:
+        if frame_input.choice_selection is not None:
+            apply_upgrade(player, state, frame_input.choice_selection)
+            state.pending_choice = False
+        return
+
     state.advance(dt)
     player.attack -= dt
     player.attack_cooldown -= dt
@@ -380,6 +402,15 @@ def update_game(player, state, selected, frame_input, dt):
         player.x = max(55, min(WIDTH - 55, next_x))
         player.facing = frame_input.move
 
+    if choice_due(state.elapsed, len(state.upgrades)):
+        state.pending_choice = True
+        state.enemies.clear()
+        state.effects.append([player.x, player.y, 0.8, "rift"])
+        return
+
+    phase = phase_for_elapsed(state.elapsed)
+    state.background_index = phase.background_index
+
     if state.elapsed >= BOSS_START_SECONDS:
         if not state.boss_spawned:
             state.enemies = [Enemy("boss", int(state.elapsed // 20), True)]
@@ -390,15 +421,7 @@ def update_game(player, state, selected, frame_input, dt):
         and state.spawn_timer <= 0
         and len(state.enemies) < 6
     ):
-        roll = random.random()
-        if roll < 0.38:
-            kind = "soldier"
-        elif roll < 0.68:
-            kind = "spirit"
-        elif roll < 0.88:
-            kind = "skeleton"
-        else:
-            kind = "drone"
+        kind = enemy_kind_for_roll(phase, random.random())
         state.enemies.append(Enemy(kind, int(state.elapsed // 18)))
         state.spawn_timer = random.uniform(0.55, 1.05)
 
@@ -507,11 +530,16 @@ def render_game(player, state, selected, move, attack_button, dog_button):
     dog_status = f"DOG {state.active_dog.upper()} {'+' if state.shiro_used else ''}"
     draw_text(dog_status, (28, 86), CYAN)
     draw_text(f"RIFT {max(0, int(RUN_SECONDS - state.elapsed))}s", (790, 22), CYAN)
+    phase = phase_for_elapsed(state.elapsed)
+    draw_text(phase.name, (480, 24), CYAN, bold, True)
     if state.combo >= 1:
         draw_text(f"CHAIN x{int(state.combo)}", (800, 55), GOLD)
 
     draw_button(attack_button, "J")
     draw_button(dog_button, "DOG", GOLD)
+
+    if state.pending_choice:
+        render_alchemy_choice(state)
 
     if state.result:
         shade = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
@@ -526,6 +554,24 @@ def render_game(player, state, selected, move, attack_button, dog_button):
         summary = f"Alchemy Shards {state.shards_collected}  •  Score {state.score}"
         draw_text(summary, (480, 305), GOLD, bold, True)
         draw_button(pygame.Rect(330, 390, 300, 60), "RUN AGAIN")
+
+
+def render_alchemy_choice(state):
+    shade = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
+    shade.fill((4, 7, 16, 225))
+    screen.blit(shade, (0, 0))
+    choice_number = len(state.upgrades) + 1
+    draw_text(f"ALCHEMY TRANSMUTATION {choice_number}/2", (480, 75), GOLD, title, True)
+    draw_text("Choose with 1–3 or tap a sigil", (480, 125), WHITE, bold, True)
+
+    for index, (upgrade, rect) in enumerate(zip(UPGRADES, alchemy_choice_rects)):
+        level = state.upgrades.count(upgrade.key)
+        pygame.draw.rect(screen, (17, 26, 38), rect, border_radius=14)
+        pygame.draw.rect(screen, CYAN, rect, 3, border_radius=14)
+        draw_text(str(index + 1), (rect.centerx, rect.y + 32), GOLD, title, True)
+        draw_text(upgrade.name, (rect.centerx, rect.y + 92), WHITE, bold, True)
+        draw_text(upgrade.description, (rect.centerx, rect.y + 130), CYAN, font, True)
+        draw_text(f"CURRENT LEVEL {level}", (rect.centerx, rect.y + 170), GOLD, font, True)
 
 
 def wait_for_restart():

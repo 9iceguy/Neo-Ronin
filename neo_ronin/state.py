@@ -9,6 +9,7 @@ class FrameInput:
     attack_requested: bool = False
     dog_switches: int = 0
     move: int = 0
+    choice_selection: int | None = None
 
 
 @dataclass
@@ -31,6 +32,9 @@ class RunState:
     result: str | None = None
     background_index: int = 0
     attack_pending: bool = False
+    pending_choice: bool = False
+    upgrades: list[str] = field(default_factory=list)
+    attack_cooldown_scale: float = 1.0
 
     def advance(self, dt):
         self.elapsed += dt
@@ -38,4 +42,3 @@ class RunState:
         self.dog_timer -= dt
         self.invulnerable -= dt
         self.combo = max(0, self.combo - dt * 0.35)
-        self.background_index = min(2, int(self.elapsed // 25))

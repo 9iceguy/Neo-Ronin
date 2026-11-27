@@ -11,6 +11,7 @@ class RunStateTests(unittest.TestCase):
         self.assertFalse(frame_input.attack_requested)
         self.assertEqual(frame_input.dog_switches, 0)
         self.assertEqual(frame_input.move, 0)
+        self.assertIsNone(frame_input.choice_selection)
 
     def test_collections_are_not_shared_between_runs(self):
         first = RunState()
@@ -20,7 +21,7 @@ class RunStateTests(unittest.TestCase):
 
         self.assertEqual(second.enemies, [])
 
-    def test_advance_updates_timers_and_background(self):
+    def test_advance_updates_timers(self):
         state = RunState(
             elapsed=24.5,
             spawn_timer=1.0,
@@ -36,7 +37,6 @@ class RunStateTests(unittest.TestCase):
         self.assertEqual(state.dog_timer, 0.5)
         self.assertEqual(state.invulnerable, 0.5)
         self.assertEqual(state.combo, 1.825)
-        self.assertEqual(state.background_index, 1)
 
 
 if __name__ == "__main__":
