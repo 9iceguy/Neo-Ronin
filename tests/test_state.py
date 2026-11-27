@@ -1,9 +1,17 @@
 import unittest
 
-from neo_ronin.state import RunState
+from neo_ronin.state import FrameInput, RunState
 
 
 class RunStateTests(unittest.TestCase):
+    def test_frame_input_defaults_to_no_action(self):
+        frame_input = FrameInput()
+
+        self.assertFalse(frame_input.quit_requested)
+        self.assertFalse(frame_input.attack_requested)
+        self.assertEqual(frame_input.dog_switches, 0)
+        self.assertEqual(frame_input.move, 0)
+
     def test_collections_are_not_shared_between_runs(self):
         first = RunState()
         second = RunState()

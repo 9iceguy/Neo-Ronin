@@ -19,7 +19,7 @@ from neo_ronin.config import (
     WHITE,
     WIDTH,
 )
-from neo_ronin.state import RunState
+from neo_ronin.state import FrameInput, RunState
 
 pygame.init()
 pygame.display.set_mode((WIDTH, HEIGHT), pygame.RESIZABLE)
@@ -310,208 +310,261 @@ def opening(selected):
         present()
 
 
-def game_loop(selected):
-    player = Fighter(selected)
-    state = RunState()
+def read_game_input(events, keys, attack_button, dog_button):
+    frame_input = FrameInput()
+    for event in events:
+        if event.type == pygame.QUIT:
+            frame_input.quit_requested = True
+        elif event.type == pygame.KEYDOWN:
+            if event.key in (pygame.K_j, pygame.K_x, pygame.K_k):
+                frame_input.attack_requested = True
+            elif event.key == pygame.K_t:
+                frame_input.dog_switches += 1
+        elif event.type == pygame.MOUSEBUTTONDOWN:
+            logical_pos = to_logical(event.pos)
+            if attack_button.collidepoint(logical_pos):
+                frame_input.attack_requested = True
+            elif dog_button.collidepoint(logical_pos):
+                frame_input.dog_switches += 1
 
-    attack_button = pygame.Rect(WIDTH - 170, HEIGHT - 92, 68, 68)
-    dog_button = pygame.Rect(WIDTH - 92, HEIGHT - 92, 68, 68)
+    frame_input.move = int(bool(keys[pygame.K_d] or keys[pygame.K_RIGHT]))
+    frame_input.move -= int(bool(keys[pygame.K_a] or keys[pygame.K_LEFT]))
+    return frame_input
 
-    def start_attack():
-        if player.attack_cooldown <= 0:
-            player.attack = 0.25
-            player.attack_cooldown = 0.42 if selected == "shinobi" else 0.55
-            state.attack_pending = True
 
-    def switch_dog():
-        state.active_dog = "shiro" if state.active_dog == "kuro" else "kuro"
-        state.dog_timer = 1.0
-        if state.active_dog == "shiro" and not state.shiro_used:
-            player.hp = min(player.max_hp, player.hp + 35)
-            state.shiro_used = True
-        elif state.active_dog == "kuro":
-            state.kuro_strike_pending = True
+def start_attack(player, state, selected):
+    if player.attack_cooldown <= 0:
+        player.attack = 0.25
+        player.attack_cooldown = 0.42 if selected == "shinobi" else 0.55
+        state.attack_pending = True
 
+
+def switch_dog(player, state):
+    state.active_dog = "shiro" if state.active_dog == "kuro" else "kuro"
+    state.dog_timer = 1.0
+    if state.active_dog == "shiro" and not state.shiro_used:
+        player.hp = min(player.max_hp, player.hp + 35)
+        state.shiro_used = True
+    elif state.active_dog == "kuro":
+        state.kuro_strike_pending = True
+
+
+def defeat_enemy(state, enemy):
+    state.score += 100 if enemy.boss else 10
+    if enemy.boss:
+        state.boss_cleared = True
+    for _ in range(3 if enemy.boss else 2):
+        state.shards.append(
+            [
+                enemy.x + random.randint(-35, 35),
+                enemy.y + random.randint(-20, 20),
+                9,
+            ]
+        )
+    state.enemies.remove(enemy)
+
+
+def update_game(player, state, selected, frame_input, dt):
+    state.advance(dt)
+    player.attack -= dt
+    player.attack_cooldown -= dt
+    player.hurt -= dt
+
+    if frame_input.attack_requested:
+        start_attack(player, state, selected)
+    for _ in range(frame_input.dog_switches):
+        switch_dog(player, state)
+
+    if frame_input.move:
+        next_x = player.x + frame_input.move * player.speed * dt
+        player.x = max(55, min(WIDTH - 55, next_x))
+        player.facing = frame_input.move
+
+    if state.elapsed >= BOSS_START_SECONDS:
+        if not state.boss_spawned:
+            state.enemies = [Enemy("boss", int(state.elapsed // 20), True)]
+            state.boss_spawned = True
+            state.effects.append([player.x, player.y, 0.8, "rift"])
+    elif (
+        not state.boss_spawned
+        and state.spawn_timer <= 0
+        and len(state.enemies) < 6
+    ):
+        roll = random.random()
+        if roll < 0.38:
+            kind = "soldier"
+        elif roll < 0.68:
+            kind = "spirit"
+        elif roll < 0.88:
+            kind = "skeleton"
+        else:
+            kind = "drone"
+        state.enemies.append(Enemy(kind, int(state.elapsed // 18)))
+        state.spawn_timer = random.uniform(0.55, 1.05)
+
+    for enemy in state.enemies:
+        enemy.update(player.x, player.y, dt)
+        player_rect = pygame.Rect(player.x - 38, player.y - 42, 76, 84)
+        if enemy.rect().colliderect(player_rect):
+            if enemy.attack_cooldown <= 0 and state.invulnerable <= 0:
+                damage = 18 if enemy.boss else 7
+                player.hp -= damage
+                player.hurt = 0.32
+                state.invulnerable = 0.75
+                enemy.attack_cooldown = 1.2 if enemy.boss else 0.9
+
+    if state.attack_pending:
+        state.attack_pending = False
+        attack_rect = pygame.Rect(
+            int(player.x + player.facing * 40 - 58),
+            int(player.y - 58),
+            116,
+            116,
+        )
+        state.effects.append([player.x + player.facing * 65, player.y, 0.22, "slash"])
+        for enemy in state.enemies[:]:
+            if enemy.rect().colliderect(attack_rect):
+                damage = player.damage + (5 if selected == "shinobi" else 0)
+                enemy.hp -= damage
+                enemy.hit_flash = 0.12
+                state.combo += 0.25
+                if enemy.hp <= 0:
+                    defeat_enemy(state, enemy)
+
+    if state.kuro_strike_pending:
+        state.kuro_strike_pending = False
+        for enemy in state.enemies[:]:
+            if math.hypot(enemy.x - player.x, enemy.y - player.y) < 125:
+                enemy.hp -= player.damage * 0.32
+                if enemy.hp <= 0:
+                    defeat_enemy(state, enemy)
+
+    for shard in state.shards[:]:
+        dx, dy = player.x - shard[0], player.y - shard[1]
+        distance = max(1, math.hypot(dx, dy))
+        if distance < 95:
+            shard[0] += dx / distance * 420 * dt
+            shard[1] += dy / distance * 420 * dt
+        if distance < 38:
+            state.shards_collected += 1
+            state.combo += 0.1
+            state.shards.remove(shard)
+
+    state.effects = [effect for effect in state.effects if effect[2] > 0]
+    for effect in state.effects:
+        effect[2] -= dt
+
+    player.anim += dt * 10
+
+    if player.hp <= 0:
+        state.result = "lose"
+    elif state.boss_cleared:
+        state.result = "win"
+    elif state.elapsed >= RUN_SECONDS:
+        state.result = "lose"
+
+
+def render_game(player, state, selected, move, attack_button, dog_button):
+    screen.blit(backgrounds[state.background_index], (0, 0))
+    screen.blit(barricade, (665, 430))
+
+    for shard in state.shards:
+        pygame.draw.circle(screen, GOLD, (int(shard[0]), int(shard[1])), shard[2])
+        pygame.draw.circle(screen, WHITE, (int(shard[0]), int(shard[1])), 3)
+
+    for effect in state.effects:
+        x, y, life, kind = effect
+        if kind == "slash":
+            frame = slash_frames[min(len(slash_frames) - 1, int((0.22 - life) * 45))]
+            draw_fighter(frame, x, y, player.facing)
+        elif kind == "rift":
+            pygame.draw.circle(screen, PURPLE, (WIDTH // 2, 390), int(110 * life), 3)
+
+    for enemy in state.enemies:
+        draw_fighter(enemy.image(), enemy.x, enemy.y, enemy.facing)
+        draw_bar(enemy.x - 42, enemy.y - 72, 84, enemy.hp, enemy.max_hp, RED)
+
+    data = fighters[selected]
+    if player.attack > 0:
+        player_frame = data["attack"][int(player.anim) % len(data["attack"])]
+    elif player.hurt > 0:
+        player_frame = data["hurt"][int(player.anim) % len(data["hurt"])]
+    elif move:
+        player_frame = data["run"][int(player.anim) % len(data["run"])]
+    else:
+        player_frame = data["idle"][int(player.anim) % len(data["idle"])]
+    draw_fighter(player_frame, player.x, player.y, player.facing)
+
+    dog = dog_kuro if state.active_dog == "kuro" else dog_shiro
+    dog_frames = dog["attack"] if state.dog_timer > 0 else dog["idle"]
+    dog_frame = dog_frames[int(player.anim) % len(dog_frames)]
+    draw_fighter(dog_frame, player.x - player.facing * 72, player.y + 28, player.facing)
+
+    draw_bar(24, 22, 220, player.hp, player.max_hp, GREEN)
+    draw_text(f"HP {max(0, int(player.hp))}", (28, 38), WHITE)
+    draw_text(f"SHARDS {state.shards_collected}", (28, 62), GOLD)
+    draw_text(f"SCORE {state.score}", (150, 62), WHITE)
+    dog_status = f"DOG {state.active_dog.upper()} {'+' if state.shiro_used else ''}"
+    draw_text(dog_status, (28, 86), CYAN)
+    draw_text(f"RIFT {max(0, int(RUN_SECONDS - state.elapsed))}s", (790, 22), CYAN)
+    if state.combo >= 1:
+        draw_text(f"CHAIN x{int(state.combo)}", (800, 55), GOLD)
+
+    draw_button(attack_button, "J")
+    draw_button(dog_button, "DOG", GOLD)
+
+    if state.result:
+        shade = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
+        shade.fill((4, 7, 16, 205))
+        screen.blit(shade, (0, 0))
+        if state.result == "win":
+            draw_text("THE RIFT IS STABLE", (480, 190), CYAN, title, True)
+            draw_text("Cyrus's signal fades beneath Kane's armor.", (480, 250), WHITE, bold, True)
+        else:
+            draw_text("THE RIFT WON THIS RUN", (480, 190), RED, title, True)
+            draw_text("Kane grows stronger. Jor will try again.", (480, 250), WHITE, bold, True)
+        summary = f"Alchemy Shards {state.shards_collected}  •  Score {state.score}"
+        draw_text(summary, (480, 305), GOLD, bold, True)
+        draw_button(pygame.Rect(330, 390, 300, 60), "RUN AGAIN")
+
+
+def wait_for_restart():
+    restart_button = pygame.Rect(330, 390, 300, 60)
     while True:
-        dt = min(0.033, clock.tick(FPS) / 1000)
-        state.advance(dt)
-        player.attack -= dt
-        player.attack_cooldown -= dt
-        player.hurt -= dt
-
+        clock.tick(FPS)
         for event in pygame.event.get():
             if event.type == pygame.QUIT:
                 return "quit"
-            if event.type == pygame.KEYDOWN:
-                if event.key in (pygame.K_j, pygame.K_x, pygame.K_k):
-                    start_attack()
-                if event.key == pygame.K_t:
-                    switch_dog()
+            if event.type == pygame.KEYDOWN and event.key in (pygame.K_RETURN, pygame.K_SPACE):
+                return "again"
             if event.type == pygame.MOUSEBUTTONDOWN:
-                logical_pos = to_logical(event.pos)
-                if attack_button.collidepoint(logical_pos):
-                    start_attack()
-                elif dog_button.collidepoint(logical_pos):
-                    switch_dog()
+                if restart_button.collidepoint(to_logical(event.pos)):
+                    return "again"
 
-        keys = pygame.key.get_pressed()
-        move = (keys[pygame.K_d] or keys[pygame.K_RIGHT]) - (keys[pygame.K_a] or keys[pygame.K_LEFT])
-        if move:
-            player.x = max(55, min(WIDTH - 55, player.x + move * player.speed * dt))
-            player.facing = move
-        if state.elapsed >= BOSS_START_SECONDS:
-            if not state.boss_spawned:
-                state.enemies = [Enemy("boss", int(state.elapsed // 20), True)]
-                state.boss_spawned = True
-                state.effects.append([player.x, player.y, 0.8, "rift"])
-        elif not state.boss_spawned and state.spawn_timer <= 0 and len(state.enemies) < 6:
-            roll = random.random()
-            kind = "soldier" if roll < 0.38 else "spirit" if roll < 0.68 else "skeleton" if roll < 0.88 else "drone"
-            state.enemies.append(Enemy(kind, int(state.elapsed // 18)))
-            state.spawn_timer = random.uniform(0.55, 1.05)
 
-        for enemy in state.enemies:
-            enemy.update(player.x, player.y, dt)
-            if enemy.rect().colliderect(pygame.Rect(player.x - 38, player.y - 42, 76, 84)):
-                if enemy.attack_cooldown <= 0 and state.invulnerable <= 0:
-                    damage = 18 if enemy.boss else 7
-                    player.hp -= damage
-                    player.hurt = 0.32
-                    state.invulnerable = 0.75
-                    enemy.attack_cooldown = 1.2 if enemy.boss else 0.9
+def game_loop(selected):
+    player = Fighter(selected)
+    state = RunState()
+    attack_button = pygame.Rect(WIDTH - 170, HEIGHT - 92, 68, 68)
+    dog_button = pygame.Rect(WIDTH - 92, HEIGHT - 92, 68, 68)
 
-        if state.attack_pending:
-            state.attack_pending = False
-            attack_rect = pygame.Rect(
-                int(player.x + player.facing * 40 - 58),
-                int(player.y - 58),
-                116,
-                116,
-            )
-            state.effects.append([player.x + player.facing * 65, player.y, 0.22, "slash"])
-            for enemy in state.enemies[:]:
-                if enemy.rect().colliderect(attack_rect):
-                    damage = player.damage
-                    if selected == "shinobi":
-                        damage += 5
-                    enemy.hp -= damage
-                    enemy.hit_flash = 0.12
-                    state.combo += 0.25
-                    if enemy.hp <= 0:
-                        state.score += 100 if enemy.boss else 10
-                        if enemy.boss:
-                            state.boss_cleared = True
-                        for _ in range(3 if enemy.boss else 2):
-                            state.shards.append([enemy.x + random.randint(-35, 35), enemy.y + random.randint(-20, 20), 9])
-                        state.enemies.remove(enemy)
+    while True:
+        dt = min(0.033, clock.tick(FPS) / 1000)
+        frame_input = read_game_input(
+            pygame.event.get(),
+            pygame.key.get_pressed(),
+            attack_button,
+            dog_button,
+        )
+        if frame_input.quit_requested:
+            return "quit"
 
-        if state.kuro_strike_pending:
-            state.kuro_strike_pending = False
-            for enemy in state.enemies[:]:
-                if math.hypot(enemy.x - player.x, enemy.y - player.y) < 125:
-                    enemy.hp -= player.damage * 0.32
-                    if enemy.hp <= 0:
-                        state.score += 100 if enemy.boss else 10
-                        if enemy.boss:
-                            state.boss_cleared = True
-                        for _ in range(3 if enemy.boss else 2):
-                            state.shards.append([enemy.x + random.randint(-35, 35), enemy.y + random.randint(-20, 20), 9])
-                        state.enemies.remove(enemy)
-
-        for shard in state.shards[:]:
-            dx, dy = player.x - shard[0], player.y - shard[1]
-            distance = max(1, math.hypot(dx, dy))
-            if distance < 95:
-                shard[0] += dx / distance * 420 * dt
-                shard[1] += dy / distance * 420 * dt
-            if distance < 38:
-                state.shards_collected += 1
-                state.combo += 0.1
-                state.shards.remove(shard)
-
-        state.effects = [effect for effect in state.effects if effect[2] > 0]
-        for effect in state.effects:
-            effect[2] -= dt
-
-        if player.hp <= 0:
-            state.result = "lose"
-        elif state.boss_cleared:
-            state.result = "win"
-        elif state.elapsed >= RUN_SECONDS:
-            state.result = "lose"
-
-        screen.blit(backgrounds[state.background_index], (0, 0))
-        screen.blit(barricade, (665, 430))
-
-        for shard in state.shards:
-            pygame.draw.circle(screen, GOLD, (int(shard[0]), int(shard[1])), shard[2])
-            pygame.draw.circle(screen, WHITE, (int(shard[0]), int(shard[1])), 3)
-
-        for effect in state.effects:
-            x, y, life, kind = effect
-            if kind == "slash":
-                frame = slash_frames[min(len(slash_frames) - 1, int((0.22 - life) * 45))]
-                draw_fighter(frame, x, y, player.facing)
-            elif kind == "rift":
-                pygame.draw.circle(screen, PURPLE, (WIDTH // 2, 390), int(110 * life), 3)
-
-        for enemy in state.enemies:
-            draw_fighter(enemy.image(), enemy.x, enemy.y, enemy.facing)
-            draw_bar(enemy.x - 42, enemy.y - 72, 84, enemy.hp, enemy.max_hp, RED)
-
-        data = fighters[selected]
-        if player.attack > 0:
-            player_frame = data["attack"][int(player.anim) % len(data["attack"])]
-        elif player.hurt > 0:
-            player_frame = data["hurt"][int(player.anim) % len(data["hurt"])]
-        elif move:
-            player_frame = data["run"][int(player.anim) % len(data["run"])]
-        else:
-            player_frame = data["idle"][int(player.anim) % len(data["idle"])]
-        player.anim += dt * 10
-        draw_fighter(player_frame, player.x, player.y, player.facing)
-
-        dog = dog_kuro if state.active_dog == "kuro" else dog_shiro
-        dog_frame = dog["attack"][int(player.anim) % len(dog["attack"])] if state.dog_timer > 0 else dog["idle"][int(player.anim) % len(dog["idle"])]
-        draw_fighter(dog_frame, player.x - player.facing * 72, player.y + 28, player.facing)
-
-        draw_bar(24, 22, 220, player.hp, player.max_hp, GREEN)
-        draw_text(f"HP {max(0, int(player.hp))}", (28, 38), WHITE)
-        draw_text(f"SHARDS {state.shards_collected}", (28, 62), GOLD)
-        draw_text(f"SCORE {state.score}", (150, 62), WHITE)
-        draw_text(f"DOG {state.active_dog.upper()} {'+' if state.shiro_used else ''}", (28, 86), CYAN)
-        draw_text(f"RIFT {max(0, int(RUN_SECONDS - state.elapsed))}s", (790, 22), CYAN)
-        if state.combo >= 1:
-            draw_text(f"CHAIN x{int(state.combo)}", (800, 55), GOLD)
-
-        draw_button(attack_button, "J")
-        draw_button(dog_button, "DOG", GOLD)
+        update_game(player, state, selected, frame_input, dt)
+        render_game(player, state, selected, frame_input.move, attack_button, dog_button)
+        present()
 
         if state.result:
-            shade = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
-            shade.fill((4, 7, 16, 205))
-            screen.blit(shade, (0, 0))
-            if state.result == "win":
-                draw_text("THE RIFT IS STABLE", (480, 190), CYAN, title, True)
-                draw_text("Cyrus's signal fades beneath Kane's armor.", (480, 250), WHITE, bold, True)
-            else:
-                draw_text("THE RIFT WON THIS RUN", (480, 190), RED, title, True)
-                draw_text("Kane grows stronger. Jor will try again.", (480, 250), WHITE, bold, True)
-            draw_text(f"Alchemy Shards {state.shards_collected}  •  Score {state.score}", (480, 305), GOLD, bold, True)
-            draw_button(pygame.Rect(330, 390, 300, 60), "RUN AGAIN")
-            present()
-            while True:
-                clock.tick(FPS)
-                for event in pygame.event.get():
-                    if event.type == pygame.QUIT:
-                        return "quit"
-                    if event.type == pygame.KEYDOWN and event.key in (pygame.K_RETURN, pygame.K_SPACE):
-                        return "again"
-                    if event.type == pygame.MOUSEBUTTONDOWN:
-                        if pygame.Rect(330, 390, 300, 60).collidepoint(to_logical(event.pos)):
-                            return "again"
-
-        present()
+            return wait_for_restart()
 
 
 def main():

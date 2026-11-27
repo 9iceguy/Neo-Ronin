@@ -4,6 +4,14 @@ from dataclasses import dataclass, field
 
 
 @dataclass
+class FrameInput:
+    quit_requested: bool = False
+    attack_requested: bool = False
+    dog_switches: int = 0
+    move: int = 0
+
+
+@dataclass
 class RunState:
     enemies: list = field(default_factory=list)
     shards: list = field(default_factory=list)
