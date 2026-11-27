@@ -4,6 +4,7 @@ import sys
 
 import pygame
 
+from neo_ronin.abilities import DOG_ABILITIES, HERO_ABILITIES
 from neo_ronin.assets import AssetStore
 from neo_ronin.config import (
     BOSS_START_SECONDS,
@@ -310,15 +311,23 @@ def opening(selected):
         draw_text("RIFT ALCHEMY", (480, 140), GOLD, bold, True)
         draw_text("Cyrus broke reality.", (480, 205), WHITE, font, True)
         draw_text("Close the Rift before Kane turns Neo-Edo to gold.", (480, 235), WHITE, bold, True)
-        draw_text("MOVE A/D", (250, 310), CYAN, bold, True)
-        draw_text("ATTACK J", (480, 310), CYAN, bold, True)
-        draw_text("SWITCH DOG T", (710, 310), CYAN, bold, True)
+        draw_text("MOVE A/D", (150, 310), CYAN, bold, True)
+        draw_text("ATTACK J", (370, 310), CYAN, bold, True)
+        draw_text("SKILL L", (580, 310), CYAN, bold, True)
+        draw_text("DOG E • SWAP T", (800, 310), CYAN, bold, True)
         draw_text("Transmute at 20s and 40s • defeat Kane by 75s", (480, 365), GOLD, font, True)
         draw_button(pygame.Rect(355, 445, 250, 55), "BEGIN RUN")
         present()
 
 
-def read_game_input(events, keys, attack_button, dog_button):
+def read_game_input(
+    events,
+    keys,
+    attack_button,
+    ability_button,
+    dog_button,
+    switch_button,
+):
     frame_input = FrameInput()
     for event in events:
         if event.type == pygame.QUIT:
@@ -326,6 +335,10 @@ def read_game_input(events, keys, attack_button, dog_button):
         elif event.type == pygame.KEYDOWN:
             if event.key in (pygame.K_j, pygame.K_x, pygame.K_k):
                 frame_input.attack_requested = True
+            elif event.key in (pygame.K_l, pygame.K_c):
+                frame_input.hero_ability_requested = True
+            elif event.key == pygame.K_e:
+                frame_input.dog_ability_requested = True
             elif event.key == pygame.K_t:
                 frame_input.dog_switches += 1
             elif event.key in (pygame.K_1, pygame.K_2, pygame.K_3):
@@ -334,7 +347,11 @@ def read_game_input(events, keys, attack_button, dog_button):
             logical_pos = to_logical(event.pos)
             if attack_button.collidepoint(logical_pos):
                 frame_input.attack_requested = True
+            elif ability_button.collidepoint(logical_pos):
+                frame_input.hero_ability_requested = True
             elif dog_button.collidepoint(logical_pos):
+                frame_input.dog_ability_requested = True
+            elif switch_button.collidepoint(logical_pos):
                 frame_input.dog_switches += 1
             else:
                 for index, rect in enumerate(alchemy_choice_rects):
@@ -355,14 +372,9 @@ def start_attack(player, state, selected):
         state.attack_pending = True
 
 
-def switch_dog(player, state):
+def switch_dog(state):
     state.active_dog = "shiro" if state.active_dog == "kuro" else "kuro"
-    state.dog_timer = 1.0
-    if state.active_dog == "shiro" and not state.shiro_used:
-        player.hp = min(player.max_hp, player.hp + 35)
-        state.shiro_used = True
-    elif state.active_dog == "kuro":
-        state.kuro_strike_pending = True
+    state.dog_timer = 0.35
 
 
 def defeat_enemy(state, enemy):
@@ -380,6 +392,63 @@ def defeat_enemy(state, enemy):
     state.enemies.remove(enemy)
 
 
+def damage_enemy(state, enemy, damage):
+    enemy.hp -= damage
+    enemy.hit_flash = 0.12
+    if enemy.hp <= 0:
+        defeat_enemy(state, enemy)
+
+
+def activate_hero_ability(player, state, selected):
+    if state.hero_cooldown > 0:
+        return
+    ability = HERO_ABILITIES[selected]
+    state.hero_cooldown = ability.cooldown
+
+    if selected == "ronin":
+        state.invulnerable = max(state.invulnerable, 0.6)
+        state.effects.append([player.x, player.y, 0.45, "ronin_skill"])
+        for enemy in state.enemies[:]:
+            if math.hypot(enemy.x - player.x, enemy.y - player.y) < 175:
+                damage_enemy(state, enemy, player.damage * 2.0)
+    elif selected == "shinobi":
+        start_x = player.x
+        player.x = max(55, min(WIDTH - 55, player.x + player.facing * 180))
+        state.invulnerable = max(state.invulnerable, 0.45)
+        state.effects.append([player.x, player.y, 0.35, "shinobi_skill"])
+        left, right = sorted((start_x, player.x))
+        for enemy in state.enemies[:]:
+            if left - 45 <= enemy.x <= right + 45 and abs(enemy.y - player.y) < 90:
+                damage_enemy(state, enemy, player.damage * 1.5)
+    else:
+        state.invulnerable = max(state.invulnerable, 0.35)
+        state.effects.append([player.x, player.y, 0.5, "cyborg_skill"])
+        for enemy in state.enemies[:]:
+            distance = math.hypot(enemy.x - player.x, enemy.y - player.y)
+            if distance < 210:
+                direction = 1 if enemy.x >= player.x else -1
+                enemy.x += direction * 70
+                damage_enemy(state, enemy, player.damage * 1.6)
+
+
+def activate_dog_ability(player, state):
+    dog = state.active_dog
+    if state.dog_cooldowns[dog] > 0:
+        return
+    state.dog_cooldowns[dog] = DOG_ABILITIES[dog].cooldown
+    state.dog_timer = 1.0
+
+    if dog == "kuro":
+        state.effects.append([player.x, player.y, 0.45, "kuro_skill"])
+        for enemy in state.enemies[:]:
+            if math.hypot(enemy.x - player.x, enemy.y - player.y) < 165:
+                damage_enemy(state, enemy, player.damage * 0.8)
+    else:
+        player.hp = min(player.max_hp, player.hp + 25)
+        state.barrier_timer = 3.0
+        state.effects.append([player.x, player.y, 0.6, "shiro_skill"])
+
+
 def update_game(player, state, selected, frame_input, dt):
     if state.pending_choice:
         if frame_input.choice_selection is not None:
@@ -394,8 +463,12 @@ def update_game(player, state, selected, frame_input, dt):
 
     if frame_input.attack_requested:
         start_attack(player, state, selected)
+    if frame_input.hero_ability_requested:
+        activate_hero_ability(player, state, selected)
+    if frame_input.dog_ability_requested:
+        activate_dog_ability(player, state)
     for _ in range(frame_input.dog_switches):
-        switch_dog(player, state)
+        switch_dog(state)
 
     if frame_input.move:
         next_x = player.x + frame_input.move * player.speed * dt
@@ -431,6 +504,8 @@ def update_game(player, state, selected, frame_input, dt):
         if enemy.rect().colliderect(player_rect):
             if enemy.attack_cooldown <= 0 and state.invulnerable <= 0:
                 damage = 18 if enemy.boss else 7
+                if state.barrier_timer > 0:
+                    damage *= 0.5
                 player.hp -= damage
                 player.hurt = 0.32
                 state.invulnerable = 0.75
@@ -448,19 +523,8 @@ def update_game(player, state, selected, frame_input, dt):
         for enemy in state.enemies[:]:
             if enemy.rect().colliderect(attack_rect):
                 damage = player.damage + (5 if selected == "shinobi" else 0)
-                enemy.hp -= damage
-                enemy.hit_flash = 0.12
+                damage_enemy(state, enemy, damage)
                 state.combo += 0.25
-                if enemy.hp <= 0:
-                    defeat_enemy(state, enemy)
-
-    if state.kuro_strike_pending:
-        state.kuro_strike_pending = False
-        for enemy in state.enemies[:]:
-            if math.hypot(enemy.x - player.x, enemy.y - player.y) < 125:
-                enemy.hp -= player.damage * 0.32
-                if enemy.hp <= 0:
-                    defeat_enemy(state, enemy)
 
     for shard in state.shards[:]:
         dx, dy = player.x - shard[0], player.y - shard[1]
@@ -487,7 +551,16 @@ def update_game(player, state, selected, frame_input, dt):
         state.result = "lose"
 
 
-def render_game(player, state, selected, move, attack_button, dog_button):
+def render_game(
+    player,
+    state,
+    selected,
+    move,
+    attack_button,
+    ability_button,
+    dog_button,
+    switch_button,
+):
     screen.blit(backgrounds[state.background_index], (0, 0))
     screen.blit(barricade, (665, 430))
 
@@ -502,6 +575,16 @@ def render_game(player, state, selected, move, attack_button, dog_button):
             draw_fighter(frame, x, y, player.facing)
         elif kind == "rift":
             pygame.draw.circle(screen, PURPLE, (WIDTH // 2, 390), int(110 * life), 3)
+        elif kind == "ronin_skill":
+            pygame.draw.circle(screen, GOLD, (int(x), int(y)), int(175 * life / 0.45), 6)
+        elif kind == "shinobi_skill":
+            pygame.draw.circle(screen, CYAN, (int(x), int(y)), int(120 * life / 0.35), 5)
+        elif kind == "cyborg_skill":
+            pygame.draw.circle(screen, PURPLE, (int(x), int(y)), int(210 * life / 0.5), 7)
+        elif kind == "kuro_skill":
+            pygame.draw.circle(screen, RED, (int(x), int(y)), int(165 * life / 0.45), 4)
+        elif kind == "shiro_skill":
+            pygame.draw.circle(screen, GREEN, (int(x), int(y)), int(130 * life / 0.6), 5)
 
     for enemy in state.enemies:
         draw_fighter(enemy.image(), enemy.x, enemy.y, enemy.facing)
@@ -517,6 +600,8 @@ def render_game(player, state, selected, move, attack_button, dog_button):
     else:
         player_frame = data["idle"][int(player.anim) % len(data["idle"])]
     draw_fighter(player_frame, player.x, player.y, player.facing)
+    if state.barrier_timer > 0:
+        pygame.draw.circle(screen, GREEN, (int(player.x), int(player.y)), 58, 3)
 
     dog = dog_kuro if state.active_dog == "kuro" else dog_shiro
     dog_frames = dog["attack"] if state.dog_timer > 0 else dog["idle"]
@@ -527,7 +612,8 @@ def render_game(player, state, selected, move, attack_button, dog_button):
     draw_text(f"HP {max(0, int(player.hp))}", (28, 38), WHITE)
     draw_text(f"SHARDS {state.shards_collected}", (28, 62), GOLD)
     draw_text(f"SCORE {state.score}", (150, 62), WHITE)
-    dog_status = f"DOG {state.active_dog.upper()} {'+' if state.shiro_used else ''}"
+    dog_cooldown = state.dog_cooldowns[state.active_dog]
+    dog_status = f"DOG {state.active_dog.upper()} {dog_cooldown:.1f}s"
     draw_text(dog_status, (28, 86), CYAN)
     draw_text(f"RIFT {max(0, int(RUN_SECONDS - state.elapsed))}s", (790, 22), CYAN)
     phase = phase_for_elapsed(state.elapsed)
@@ -536,7 +622,11 @@ def render_game(player, state, selected, move, attack_button, dog_button):
         draw_text(f"CHAIN x{int(state.combo)}", (800, 55), GOLD)
 
     draw_button(attack_button, "J")
-    draw_button(dog_button, "DOG", GOLD)
+    draw_button(ability_button, "L", PURPLE)
+    draw_button(dog_button, "E", GOLD)
+    draw_button(switch_button, "T", CYAN)
+    ability = HERO_ABILITIES[selected]
+    draw_text(f"{ability.name} {state.hero_cooldown:.1f}s", (480, 510), PURPLE, font, True)
 
     if state.pending_choice:
         render_alchemy_choice(state)
@@ -591,8 +681,10 @@ def wait_for_restart():
 def game_loop(selected):
     player = Fighter(selected)
     state = RunState()
-    attack_button = pygame.Rect(WIDTH - 170, HEIGHT - 92, 68, 68)
-    dog_button = pygame.Rect(WIDTH - 92, HEIGHT - 92, 68, 68)
+    attack_button = pygame.Rect(WIDTH - 300, HEIGHT - 86, 60, 60)
+    ability_button = pygame.Rect(WIDTH - 228, HEIGHT - 86, 60, 60)
+    dog_button = pygame.Rect(WIDTH - 156, HEIGHT - 86, 60, 60)
+    switch_button = pygame.Rect(WIDTH - 84, HEIGHT - 86, 60, 60)
 
     while True:
         dt = min(0.033, clock.tick(FPS) / 1000)
@@ -600,13 +692,24 @@ def game_loop(selected):
             pygame.event.get(),
             pygame.key.get_pressed(),
             attack_button,
+            ability_button,
             dog_button,
+            switch_button,
         )
         if frame_input.quit_requested:
             return "quit"
 
         update_game(player, state, selected, frame_input, dt)
-        render_game(player, state, selected, frame_input.move, attack_button, dog_button)
+        render_game(
+            player,
+            state,
+            selected,
+            frame_input.move,
+            attack_button,
+            ability_button,
+            dog_button,
+            switch_button,
+        )
         present()
 
         if state.result:

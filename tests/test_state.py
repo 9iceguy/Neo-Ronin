@@ -18,8 +18,10 @@ class RunStateTests(unittest.TestCase):
         second = RunState()
 
         first.enemies.append("enemy")
+        first.dog_cooldowns["kuro"] = 5
 
         self.assertEqual(second.enemies, [])
+        self.assertEqual(second.dog_cooldowns["kuro"], 0)
 
     def test_advance_updates_timers(self):
         state = RunState(
@@ -28,6 +30,9 @@ class RunStateTests(unittest.TestCase):
             dog_timer=1.0,
             invulnerable=1.0,
             combo=2.0,
+            hero_cooldown=2.0,
+            barrier_timer=1.0,
+            dog_cooldowns={"kuro": 3.0, "shiro": 0.0},
         )
 
         state.advance(0.5)
@@ -37,6 +42,9 @@ class RunStateTests(unittest.TestCase):
         self.assertEqual(state.dog_timer, 0.5)
         self.assertEqual(state.invulnerable, 0.5)
         self.assertEqual(state.combo, 1.825)
+        self.assertEqual(state.hero_cooldown, 1.5)
+        self.assertEqual(state.barrier_timer, 0.5)
+        self.assertEqual(state.dog_cooldowns["kuro"], 2.5)
 
 
 if __name__ == "__main__":

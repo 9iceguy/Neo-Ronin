@@ -10,6 +10,8 @@ class FrameInput:
     dog_switches: int = 0
     move: int = 0
     choice_selection: int | None = None
+    hero_ability_requested: bool = False
+    dog_ability_requested: bool = False
 
 
 @dataclass
@@ -26,8 +28,11 @@ class RunState:
     boss_cleared: bool = False
     active_dog: str = "kuro"
     dog_timer: float = 0
-    kuro_strike_pending: bool = False
-    shiro_used: bool = False
+    dog_cooldowns: dict[str, float] = field(
+        default_factory=lambda: {"kuro": 0.0, "shiro": 0.0}
+    )
+    hero_cooldown: float = 0
+    barrier_timer: float = 0
     invulnerable: float = 0
     result: str | None = None
     background_index: int = 0
@@ -41,4 +46,8 @@ class RunState:
         self.spawn_timer -= dt
         self.dog_timer -= dt
         self.invulnerable -= dt
+        self.hero_cooldown = max(0, self.hero_cooldown - dt)
+        self.barrier_timer = max(0, self.barrier_timer - dt)
+        for dog in self.dog_cooldowns:
+            self.dog_cooldowns[dog] = max(0, self.dog_cooldowns[dog] - dt)
         self.combo = max(0, self.combo - dt * 0.35)
