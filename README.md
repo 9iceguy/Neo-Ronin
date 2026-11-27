@@ -11,13 +11,15 @@ In Neo-Edo, 2099, Cyrus broke reality while attempting alchemy. The Rift merged 
 - Choose Jor, Kira, or Nyx
 - Move: **A/D** or **Left/Right arrows**
 - Attack: **J**, **X**, or **K**
-- Switch dog: **T**
-- On touch/mobile devices: use the **X** and **DOG** buttons
+- Hero ability: **L** or **C**
+- Activate the current dog: **E**
+- Switch between Kuro and Shiro: **T**
+- On touch/mobile devices: use the **J**, **L**, **E**, and **T** buttons
 - Enter/Space starts and restarts runs
 
 ## Objective
 
-Survive 75 seconds, collect gold Alchemy Shards, defeat KORP soldiers, fantasy spirits, skeletons, drones, and Kane's werewolf form. Choose Jor, Kira, or Nyx. Kuro attacks while active; Shiro heals once per run.
+Fight through the Neon Market, Spirit Rift, and Rift Collapse. Choose an Alchemy mutation at 20 and 40 seconds, then defeat Kane's telegraphed lunge, slam, and rift-volley patterns before the 75-second limit. Kuro attacks nearby enemies; Shiro heals and raises a temporary ward. Each companion has its own cooldown.
 
 ## Run
 

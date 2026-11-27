@@ -2,6 +2,8 @@
 
 from dataclasses import dataclass, field
 
+from neo_ronin.boss import BossPatternState
+
 
 @dataclass
 class FrameInput:
@@ -33,6 +35,8 @@ class RunState:
     )
     hero_cooldown: float = 0
     barrier_timer: float = 0
+    boss_pattern: BossPatternState = field(default_factory=BossPatternState)
+    boss_hazards: list = field(default_factory=list)
     invulnerable: float = 0
     result: str | None = None
     background_index: int = 0

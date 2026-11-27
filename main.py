@@ -6,6 +6,12 @@ import pygame
 
 from neo_ronin.abilities import DOG_ABILITIES, HERO_ABILITIES
 from neo_ronin.assets import AssetStore
+from neo_ronin.boss import (
+    PATTERNS,
+    BossHazard,
+    advance_boss_pattern,
+    volley_positions,
+)
 from neo_ronin.config import (
     BOSS_START_SECONDS,
     CYAN,
@@ -381,6 +387,7 @@ def defeat_enemy(state, enemy):
     state.score += 100 if enemy.boss else 10
     if enemy.boss:
         state.boss_cleared = True
+        state.boss_hazards.clear()
     for _ in range(3 if enemy.boss else 2):
         state.shards.append(
             [
@@ -397,6 +404,78 @@ def damage_enemy(state, enemy, damage):
     enemy.hit_flash = 0.12
     if enemy.hp <= 0:
         defeat_enemy(state, enemy)
+
+
+def damage_player(player, state, damage, invulnerability=0.75):
+    if state.invulnerable > 0:
+        return False
+    if state.barrier_timer > 0:
+        damage *= 0.5
+    player.hp -= damage
+    player.hurt = 0.32
+    state.invulnerable = invulnerability
+    return True
+
+
+def update_kane(boss, player, state, dt):
+    health_ratio = max(0, boss.hp / boss.max_hp)
+    transition = advance_boss_pattern(
+        state.boss_pattern,
+        dt,
+        (player.x, player.y),
+        health_ratio,
+    )
+    pattern_state = state.boss_pattern
+
+    boss.anim += dt * (7 if pattern_state.enraged else 5)
+    boss.hit_flash -= dt
+    boss.attack_cooldown -= dt
+
+    if transition == "execute" and pattern_state.pattern == "slam":
+        state.effects.append(
+            [pattern_state.target_x, pattern_state.target_y, 0.5, "kane_slam"]
+        )
+        distance = math.hypot(
+            player.x - pattern_state.target_x,
+            player.y - pattern_state.target_y,
+        )
+        if distance < 115:
+            damage_player(player, state, 24 if pattern_state.enraged else 20)
+    elif transition == "execute" and pattern_state.pattern == "volley":
+        damage = 20 if pattern_state.enraged else 16
+        for x, y in volley_positions(pattern_state.target_x, pattern_state.target_y):
+            state.boss_hazards.append(BossHazard(x, y, damage=damage))
+
+    if pattern_state.pattern == "lunge" and pattern_state.stage == "execute":
+        dx = pattern_state.target_x - boss.x
+        dy = pattern_state.target_y - boss.y
+        distance = max(1, math.hypot(dx, dy))
+        speed = 1050 if pattern_state.enraged else 850
+        boss.x += dx / distance * speed * dt
+        boss.y += dy / distance * speed * dt
+        boss.facing = 1 if dx >= 0 else -1
+        if not pattern_state.hit_applied and math.hypot(boss.x - player.x, boss.y - player.y) < 85:
+            pattern_state.hit_applied = damage_player(
+                player,
+                state,
+                26 if pattern_state.enraged else 22,
+            )
+    elif pattern_state.stage == "recover":
+        dx, dy = player.x - boss.x, player.y - boss.y
+        distance = max(1, math.hypot(dx, dy))
+        boss.x += dx / distance * boss.speed * 35 * dt
+        boss.y += dy / distance * boss.speed * 35 * dt
+        boss.facing = 1 if dx >= 0 else -1
+
+
+def update_boss_hazards(player, state, dt):
+    for hazard in state.boss_hazards[:]:
+        hazard.timer -= dt
+        if hazard.timer <= 0:
+            if math.hypot(player.x - hazard.x, player.y - hazard.y) < hazard.radius:
+                damage_player(player, state, hazard.damage)
+            state.effects.append([hazard.x, hazard.y, 0.4, "kane_burst"])
+            state.boss_hazards.remove(hazard)
 
 
 def activate_hero_ability(player, state, selected):
@@ -499,17 +578,18 @@ def update_game(player, state, selected, frame_input, dt):
         state.spawn_timer = random.uniform(0.55, 1.05)
 
     for enemy in state.enemies:
-        enemy.update(player.x, player.y, dt)
+        if enemy.boss:
+            update_kane(enemy, player, state, dt)
+        else:
+            enemy.update(player.x, player.y, dt)
         player_rect = pygame.Rect(player.x - 38, player.y - 42, 76, 84)
         if enemy.rect().colliderect(player_rect):
             if enemy.attack_cooldown <= 0 and state.invulnerable <= 0:
                 damage = 18 if enemy.boss else 7
-                if state.barrier_timer > 0:
-                    damage *= 0.5
-                player.hp -= damage
-                player.hurt = 0.32
-                state.invulnerable = 0.75
-                enemy.attack_cooldown = 1.2 if enemy.boss else 0.9
+                if damage_player(player, state, damage):
+                    enemy.attack_cooldown = 1.2 if enemy.boss else 0.9
+
+    update_boss_hazards(player, state, dt)
 
     if state.attack_pending:
         state.attack_pending = False
@@ -564,6 +644,8 @@ def render_game(
     screen.blit(backgrounds[state.background_index], (0, 0))
     screen.blit(barricade, (665, 430))
 
+    render_boss_mechanics(state)
+
     for shard in state.shards:
         pygame.draw.circle(screen, GOLD, (int(shard[0]), int(shard[1])), shard[2])
         pygame.draw.circle(screen, WHITE, (int(shard[0]), int(shard[1])), 3)
@@ -585,6 +667,10 @@ def render_game(
             pygame.draw.circle(screen, RED, (int(x), int(y)), int(165 * life / 0.45), 4)
         elif kind == "shiro_skill":
             pygame.draw.circle(screen, GREEN, (int(x), int(y)), int(130 * life / 0.6), 5)
+        elif kind == "kane_slam":
+            pygame.draw.circle(screen, GOLD, (int(x), int(y)), int(115 * life / 0.5), 8)
+        elif kind == "kane_burst":
+            pygame.draw.circle(screen, PURPLE, (int(x), int(y)), int(90 * life / 0.4), 7)
 
     for enemy in state.enemies:
         draw_fighter(enemy.image(), enemy.x, enemy.y, enemy.facing)
@@ -618,6 +704,13 @@ def render_game(
     draw_text(f"RIFT {max(0, int(RUN_SECONDS - state.elapsed))}s", (790, 22), CYAN)
     phase = phase_for_elapsed(state.elapsed)
     draw_text(phase.name, (480, 24), CYAN, bold, True)
+    if state.boss_spawned and not state.boss_cleared:
+        pattern_state = state.boss_pattern
+        if pattern_state.pattern:
+            label = PATTERNS[pattern_state.pattern].name
+            if pattern_state.enraged:
+                label += " • ENRAGED"
+            draw_text(label, (480, 54), RED if pattern_state.enraged else GOLD, font, True)
     if state.combo >= 1:
         draw_text(f"CHAIN x{int(state.combo)}", (800, 55), GOLD)
 
@@ -644,6 +737,41 @@ def render_game(
         summary = f"Alchemy Shards {state.shards_collected}  •  Score {state.score}"
         draw_text(summary, (480, 305), GOLD, bold, True)
         draw_button(pygame.Rect(330, 390, 300, 60), "RUN AGAIN")
+
+
+def render_boss_mechanics(state):
+    pattern_state = state.boss_pattern
+    if pattern_state.stage == "telegraph" and pattern_state.pattern:
+        boss = next((enemy for enemy in state.enemies if enemy.boss), None)
+        if boss and pattern_state.pattern == "lunge":
+            pygame.draw.line(
+                screen,
+                RED,
+                (int(boss.x), int(boss.y)),
+                (int(pattern_state.target_x), int(pattern_state.target_y)),
+                5,
+            )
+        elif pattern_state.pattern == "slam":
+            pygame.draw.circle(
+                screen,
+                GOLD,
+                (int(pattern_state.target_x), int(pattern_state.target_y)),
+                115,
+                4,
+            )
+        elif pattern_state.pattern == "volley":
+            for x, y in volley_positions(pattern_state.target_x, pattern_state.target_y):
+                pygame.draw.circle(screen, PURPLE, (int(x), int(y)), 58, 4)
+
+    for hazard in state.boss_hazards:
+        warning = max(2, int(8 * hazard.timer / 0.7))
+        pygame.draw.circle(
+            screen,
+            PURPLE,
+            (int(hazard.x), int(hazard.y)),
+            int(hazard.radius),
+            warning,
+        )
 
 
 def render_alchemy_choice(state):

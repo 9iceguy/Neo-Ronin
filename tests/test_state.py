@@ -19,9 +19,13 @@ class RunStateTests(unittest.TestCase):
 
         first.enemies.append("enemy")
         first.dog_cooldowns["kuro"] = 5
+        first.boss_pattern.sequence_index = 2
+        first.boss_hazards.append("hazard")
 
         self.assertEqual(second.enemies, [])
         self.assertEqual(second.dog_cooldowns["kuro"], 0)
+        self.assertEqual(second.boss_pattern.sequence_index, 0)
+        self.assertEqual(second.boss_hazards, [])
 
     def test_advance_updates_timers(self):
         state = RunState(
